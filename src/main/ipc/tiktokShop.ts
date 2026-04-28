@@ -51,6 +51,7 @@ export function registerTiktokShopHandlers(): void {
       await setTikTokShopCredentials(fresh);
       return { shopId: fresh.shopId, shopName: fresh.shopName };
     }),
+    { maxPerWindow: 5, windowMs: 30_000 },
   );
 
   secureHandle(

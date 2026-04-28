@@ -31,9 +31,27 @@ const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
 
 function makeFetchResponse(data: ArrayBuffer, ok = true, statusText = 'OK'): Response {
+  const uint8 = new Uint8Array(data);
+  let read = false;
   return {
     ok,
     statusText,
+    headers: {
+      get: (name: string) => {
+        if (name === 'content-length') return String(data.byteLength);
+        return null;
+      },
+    },
+    body: {
+      getReader: () => ({
+        read: () => {
+          if (read) return Promise.resolve({ done: true, value: undefined });
+          read = true;
+          return Promise.resolve({ done: false, value: uint8 });
+        },
+        cancel: () => Promise.resolve(),
+      }),
+    },
     arrayBuffer: () => Promise.resolve(data),
   } as unknown as Response;
 }

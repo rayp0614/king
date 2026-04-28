@@ -2,6 +2,7 @@ import { app, ipcMain } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { normalize, sep } from 'path';
 import { fileURLToPath } from 'url';
+import { checkRateLimit, type RateLimitConfig } from './rateLimiter';
 
 /**
  * Dev: pin to the exact host/port Vite is serving on. Capturing at import time
@@ -75,14 +76,19 @@ export function assertTrustedSender(event: IpcMainInvokeEvent): void {
 
 /**
  * Drop-in replacement for `ipcMain.handle` that runs `assertTrustedSender`
- * before invoking the handler. Use this for every new handler.
+ * and an optional per-channel rate limiter before invoking the handler.
+ * Use this for every new handler.
  */
 export function secureHandle<A extends unknown[], R>(
   channel: string,
   fn: (event: IpcMainInvokeEvent, ...args: A) => R | Promise<R>,
+  rateLimit?: RateLimitConfig,
 ): void {
   ipcMain.handle(channel, (event, ...args) => {
     assertTrustedSender(event);
+    if (!checkRateLimit(channel, rateLimit)) {
+      throw new Error(`Rate limit exceeded for ${channel}`);
+    }
     return fn(event, ...(args as A));
   });
 }

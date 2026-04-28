@@ -15,10 +15,9 @@ import {
   beginFacebookOAuth,
   FacebookApiError,
   type EndToEndInput,
-  type FbObjective,
-  type FbCtaType,
 } from '../services/facebookAdsClient';
 import { secureHandle } from './validateSender';
+import { FbSaveCredentialsSchema, FbCreateAdSchema, OptionalIdString } from './schemas';
 
 /**
  * Wrap a handler so FB API errors come back to the renderer as a clean
@@ -51,33 +50,6 @@ function requireCreds() {
   return creds;
 }
 
-export interface CreateAdRequest {
-  /** Optional override; falls back to saved default. */
-  adAccountId?: string;
-  pageId?: string;
-  /** Reuse vs create. */
-  campaignId?: string;
-  newCampaign?: { name: string; objective: FbObjective };
-  adSetId?: string;
-  newAdSet?: {
-    name: string;
-    dailyBudget: number;
-    countries: string[];
-    ageMin: number;
-    ageMax: number;
-  };
-  // Creative + ad metadata.
-  ad: {
-    name: string;
-    headline: string;
-    message: string;
-    link: string;
-    ctaType: FbCtaType;
-    status: 'ACTIVE' | 'PAUSED';
-  };
-  image: { filename: string; bytes: ArrayBuffer | Uint8Array };
-}
-
 export function registerFacebookAdsHandlers(): void {
   secureHandle(
     'facebookAds:status',
@@ -94,42 +66,37 @@ export function registerFacebookAdsHandlers(): void {
 
   secureHandle(
     'facebookAds:saveCredentials',
-    wrap(
-      async (
-        _event,
-        input: { accessToken: string; defaultAdAccountId?: string; defaultPageId?: string },
-      ) => {
-        const inputToken = input.accessToken?.trim();
-        if (!inputToken) throw new Error('Access token is required');
+    wrap(async (_event, input: unknown) => {
+      const parsed = FbSaveCredentialsSchema.parse(input);
+      const inputToken = parsed.accessToken.trim();
 
-        // If FACEBOOK_APP_ID/_SECRET are configured, swap the short-lived token
-        // for a 60-day long-lived one before persisting. Falls back to the
-        // input token unchanged if no app is configured.
-        const exchanged = await exchangeForLongLivedToken(inputToken);
-        const accessToken = exchanged.accessToken;
+      // If FACEBOOK_APP_ID/_SECRET are configured, swap the short-lived token
+      // for a 60-day long-lived one before persisting.
+      const exchanged = await exchangeForLongLivedToken(inputToken);
+      const accessToken = exchanged.accessToken;
 
-        // Validate up front so the user gets immediate feedback on bad scopes.
-        const result = await validateToken({ accessToken });
+      // Validate up front so the user gets immediate feedback on bad scopes.
+      const result = await validateToken({ accessToken });
 
-        // Auto-pick first account / page if user left those blank.
-        const defaultAdAccountId =
-          input.defaultAdAccountId?.trim() || result.adAccounts[0]?.id || undefined;
-        const defaultPageId = input.defaultPageId?.trim() || result.pages[0]?.id || undefined;
+      // Auto-pick first account / page if user left those blank.
+      const defaultAdAccountId =
+        parsed.defaultAdAccountId?.trim() || result.adAccounts[0]?.id || undefined;
+      const defaultPageId = parsed.defaultPageId?.trim() || result.pages[0]?.id || undefined;
 
-        await setFacebookCredentials({
-          accessToken,
-          defaultAdAccountId,
-          defaultPageId,
-          expiresAt: exchanged.expiresAt,
-        });
-        return {
-          adAccountCount: result.adAccounts.length,
-          pageCount: result.pages.length,
-          defaultAdAccountId,
-          defaultPageId,
-        };
-      },
-    ),
+      await setFacebookCredentials({
+        accessToken,
+        defaultAdAccountId,
+        defaultPageId,
+        expiresAt: exchanged.expiresAt,
+      });
+      return {
+        adAccountCount: result.adAccounts.length,
+        pageCount: result.pages.length,
+        defaultAdAccountId,
+        defaultPageId,
+      };
+    }),
+    { maxPerWindow: 10 },
   );
 
   secureHandle(
@@ -154,6 +121,7 @@ export function registerFacebookAdsHandlers(): void {
         defaultPageId,
       };
     }),
+    { maxPerWindow: 5, windowMs: 30_000 },
   );
 
   secureHandle(
@@ -169,6 +137,7 @@ export function registerFacebookAdsHandlers(): void {
   secureHandle(
     'facebookAds:listCampaigns',
     wrap(async (_event, adAccountId?: string) => {
+      OptionalIdString.parse(adAccountId);
       const creds = requireCreds();
       const id = resolveAdAccountId(creds, adAccountId);
       return listCampaigns(creds, id);
@@ -178,6 +147,8 @@ export function registerFacebookAdsHandlers(): void {
   secureHandle(
     'facebookAds:listAdSets',
     wrap(async (_event, adAccountId?: string, campaignId?: string) => {
+      OptionalIdString.parse(adAccountId);
+      OptionalIdString.parse(campaignId);
       const creds = requireCreds();
       const id = resolveAdAccountId(creds, adAccountId);
       return listAdSets(creds, id, campaignId);
@@ -186,55 +157,57 @@ export function registerFacebookAdsHandlers(): void {
 
   secureHandle(
     'facebookAds:createAd',
-    wrap(async (_event, request: CreateAdRequest) => {
+    wrap(async (_event, request: unknown) => {
+      const parsed = FbCreateAdSchema.parse(request);
       const creds = requireCreds();
-      const adAccountId = resolveAdAccountId(creds, request.adAccountId);
-      const pageId = request.pageId?.trim() || creds.defaultPageId;
+      const adAccountId = resolveAdAccountId(creds, parsed.adAccountId);
+      const pageId = parsed.pageId?.trim() || creds.defaultPageId;
       if (!pageId) throw new Error('No page selected. Pass pageId or save a default.');
 
-      const buffer = Buffer.from(request.image.bytes as ArrayBuffer);
+      const buffer = Buffer.from(parsed.image.bytes as ArrayBuffer);
 
       const e2e: EndToEndInput = {
-        ...(request.campaignId
-          ? { campaignId: request.campaignId }
-          : request.newCampaign
+        ...(parsed.campaignId
+          ? { campaignId: parsed.campaignId }
+          : parsed.newCampaign
             ? {
                 campaign: {
-                  name: request.newCampaign.name,
-                  objective: request.newCampaign.objective,
+                  name: parsed.newCampaign.name,
+                  objective: parsed.newCampaign.objective,
                   specialAdCategories: [],
                 },
               }
             : {}),
-        ...(request.adSetId
-          ? { adSetId: request.adSetId }
-          : request.newAdSet
+        ...(parsed.adSetId
+          ? { adSetId: parsed.adSetId }
+          : parsed.newAdSet
             ? {
                 adSet: {
-                  name: request.newAdSet.name,
-                  dailyBudget: request.newAdSet.dailyBudget,
+                  name: parsed.newAdSet.name,
+                  dailyBudget: parsed.newAdSet.dailyBudget,
                   targeting: {
-                    countries: request.newAdSet.countries,
-                    ageMin: request.newAdSet.ageMin,
-                    ageMax: request.newAdSet.ageMax,
+                    countries: parsed.newAdSet.countries,
+                    ageMin: parsed.newAdSet.ageMin,
+                    ageMax: parsed.newAdSet.ageMax,
                   },
                 },
               }
             : {}),
         pageId,
-        image: { bytes: buffer, filename: request.image.filename },
+        image: { bytes: buffer, filename: parsed.image.filename },
         creative: {
-          name: request.ad.name,
-          message: request.ad.message,
-          headline: request.ad.headline,
-          link: request.ad.link,
-          ctaType: request.ad.ctaType,
+          name: parsed.ad.name,
+          message: parsed.ad.message,
+          headline: parsed.ad.headline,
+          link: parsed.ad.link,
+          ctaType: parsed.ad.ctaType,
         },
-        ad: { name: request.ad.name, status: request.ad.status },
+        ad: { name: parsed.ad.name, status: parsed.ad.status },
       };
 
       const result = await createAdEndToEnd(creds, adAccountId, e2e);
       return { ...result, adAccountId };
     }),
+    { maxPerWindow: 10, windowMs: 30_000 },
   );
 }

@@ -2,6 +2,7 @@ import { readFileSync } from 'fs';
 import { extname } from 'path';
 import { resolveLocalFileUrl } from '../services/paths';
 import { secureHandle } from './validateSender';
+import { GenerateImageSchema } from './schemas';
 
 // Google's Gemini 3 Pro Image via fal.ai. Pricing: $0.15/image at 1K/2K,
 // $0.30 at 4K. Edit endpoint accepts up to 14 reference images.
@@ -18,16 +19,6 @@ const GPT_IMAGE_2_MODEL = 'openai/gpt-image-2';
 const GPT_IMAGE_2_EDIT_MODEL = 'openai/gpt-image-2/edit';
 
 export type ModelVariant = 'nano_banana_pro' | 'gpt_image_2';
-
-interface GenerateImageData {
-  prompt: string;
-  aspectRatio: string;
-  resolution: string;
-  outputFormat: string;
-  imageUrls: string[];
-  /** Which fal model to route through. Picked from the Settings modal. */
-  modelVariant?: ModelVariant;
-}
 
 // Mirror of the renderer's SUPPORTED_IMAGE_MIME_TYPES — covers every
 // format Google Gemini's image input accepts: PNG, JPEG, WebP, HEIC, HEIF.
@@ -164,7 +155,7 @@ function mapResolutionToGptQuality(resolution: string): 'low' | 'high' {
 }
 
 function buildNanoBananaInput(
-  data: GenerateImageData,
+  data: { prompt: string; aspectRatio: string; resolution: string; outputFormat: string },
   resolvedUrls: string[],
 ): Record<string, unknown> {
   const input: Record<string, unknown> = {
@@ -186,7 +177,7 @@ function buildNanoBananaInput(
 }
 
 function buildGptImage2Input(
-  data: GenerateImageData,
+  data: { prompt: string; aspectRatio: string; resolution: string; outputFormat: string },
   resolvedUrls: string[],
 ): Record<string, unknown> {
   const input: Record<string, unknown> = {
@@ -203,96 +194,101 @@ function buildGptImage2Input(
 }
 
 export function registerGenerateHandlers(): void {
-  secureHandle('generate:image', async (_event, data: GenerateImageData) => {
-    // Surface a friendly error up-front rather than letting the SDK throw a
-    // cryptic `Unauthorized` from fal's servers. Every caller (Image page,
-    // Create Ads, future pages) goes through this handler, so fixing it here
-    // covers everything.
-    if (!process.env.FAL_KEY) {
-      throw new Error(MISSING_KEY_MESSAGE);
-    }
+  secureHandle(
+    'generate:image',
+    async (_event, data: unknown) => {
+      const parsed = GenerateImageSchema.parse(data);
 
-    const { fal } = await import('@fal-ai/client');
-
-    const resolvedUrls = (data.imageUrls || [])
-      .map(resolveImageUrl)
-      .filter((u) => u.startsWith('data:') || u.startsWith('http'));
-
-    const hasReferenceImages = resolvedUrls.length > 0;
-    const variant: ModelVariant =
-      data.modelVariant === 'gpt_image_2' ? 'gpt_image_2' : 'nano_banana_pro';
-    const model = selectModel(variant, hasReferenceImages);
-
-    const input =
-      variant === 'gpt_image_2'
-        ? buildGptImage2Input(data, resolvedUrls)
-        : buildNanoBananaInput(data, resolvedUrls);
-
-    try {
-      const result = await fal.subscribe(model, { input, logs: true });
-
-      const resultData = result.data as {
-        images?: Array<{ url: string }>;
-      };
-
-      const resultUrls = resultData.images?.map((img: { url: string }) => img.url) ?? [];
-
-      return { success: true, resultUrls };
-    } catch (err) {
-      const e = err as { status?: number; body?: unknown; message?: string };
-      const falMessage = extractFalMessage(e);
-
-      // Log the full fal error body once so we can diagnose new error shapes
-      // without the user needing to DevTools the renderer.
-      console.error(
-        '[generate:image] fal error — status:',
-        e?.status,
-        '\nmessage:',
-        e?.message,
-        '\nbody:',
-        JSON.stringify(e?.body, null, 2),
-      );
-
-      // Check credits BEFORE auth — fal sometimes returns 401/403 with a
-      // credits message in the body, and we want to surface that correctly
-      // rather than telling the user their key is broken.
-      if (isOutOfCredits(e?.status, falMessage)) {
-        throw new Error(OUT_OF_CREDITS_MESSAGE);
+      // Surface a friendly error up-front rather than letting the SDK throw a
+      // cryptic `Unauthorized` from fal's servers.
+      if (!process.env.FAL_KEY) {
+        throw new Error(MISSING_KEY_MESSAGE);
       }
 
-      if (isAuthFailure(e?.status, falMessage)) {
-        throw new Error(INVALID_KEY_MESSAGE);
-      }
+      const { fal } = await import('@fal-ai/client');
 
-      if (e?.status === 422) {
+      const resolvedUrls = (parsed.imageUrls || [])
+        .map(resolveImageUrl)
+        .filter((u) => u.startsWith('data:') || u.startsWith('http'));
+
+      const hasReferenceImages = resolvedUrls.length > 0;
+      const variant: ModelVariant =
+        parsed.modelVariant === 'gpt_image_2' ? 'gpt_image_2' : 'nano_banana_pro';
+      const model = selectModel(variant, hasReferenceImages);
+
+      const input =
+        variant === 'gpt_image_2'
+          ? buildGptImage2Input(parsed, resolvedUrls)
+          : buildNanoBananaInput(parsed, resolvedUrls);
+
+      try {
+        const result = await fal.subscribe(model, { input, logs: true });
+
+        const resultData = result.data as {
+          images?: Array<{ url: string }>;
+        };
+
+        const resultUrls = resultData.images?.map((img: { url: string }) => img.url) ?? [];
+
+        return { success: true, resultUrls };
+      } catch (err) {
+        const e = err as { status?: number; body?: unknown; message?: string };
+        const falMessage = extractFalMessage(e);
+
+        // Log the full fal error body once so we can diagnose new error shapes
+        // without the user needing to DevTools the renderer.
         console.error(
-          '[generate:image] 422 ValidationError — fal detail:',
-          JSON.stringify(e.body, null, 2),
-          '\nmodel:',
-          model,
-          '\ninput keys:',
-          Object.keys(input),
-          '\nimage_urls count:',
-          hasReferenceImages ? resolvedUrls.length : 0,
+          '[generate:image] fal error — status:',
+          e?.status,
+          '\nmessage:',
+          e?.message,
+          '\nbody:',
+          JSON.stringify(e?.body, null, 2),
         );
 
-        // Safety-filter refusals come through as 422s with a generic
-        // Gemini message. Detect and surface a useful error instead of
-        // the generic validation one.
-        if (isSafetyBlock(falMessage)) {
-          throw new Error(SAFETY_BLOCK_MESSAGE);
+        // Check credits BEFORE auth — fal sometimes returns 401/403 with a
+        // credits message in the body, and we want to surface that correctly
+        // rather than telling the user their key is broken.
+        if (isOutOfCredits(e?.status, falMessage)) {
+          throw new Error(OUT_OF_CREDITS_MESSAGE);
         }
 
-        const details =
-          (e.body as { detail?: Array<{ loc?: unknown[]; msg?: string; type?: string }> })
-            ?.detail ?? [];
-        const msg = details
-          .map((d) => `${(d.loc ?? []).join('.')}: ${d.msg ?? d.type ?? 'invalid'}`)
-          .join('; ');
-        console.error('[generate:image] validation detail:', msg);
-        throw new Error(VALIDATION_MESSAGE);
+        if (isAuthFailure(e?.status, falMessage)) {
+          throw new Error(INVALID_KEY_MESSAGE);
+        }
+
+        if (e?.status === 422) {
+          console.error(
+            '[generate:image] 422 ValidationError — fal detail:',
+            JSON.stringify(e.body, null, 2),
+            '\nmodel:',
+            model,
+            '\ninput keys:',
+            Object.keys(input),
+            '\nimage_urls count:',
+            hasReferenceImages ? resolvedUrls.length : 0,
+          );
+
+          // Safety-filter refusals come through as 422s with a generic
+          // Gemini message. Detect and surface a useful error instead of
+          // the generic validation one.
+          if (isSafetyBlock(falMessage)) {
+            throw new Error(SAFETY_BLOCK_MESSAGE);
+          }
+
+          const details =
+            (e.body as { detail?: Array<{ loc?: unknown[]; msg?: string; type?: string }> })
+              ?.detail ?? [];
+          const msg = details
+            .map((d) => `${(d.loc ?? []).join('.')}: ${d.msg ?? d.type ?? 'invalid'}`)
+            .join('; ');
+          console.error('[generate:image] validation detail:', msg);
+          throw new Error(VALIDATION_MESSAGE);
+        }
+        throw err;
       }
-      throw err;
-    }
-  });
+    },
+    // Tight rate limit — each call costs real money on fal.ai.
+    { maxPerWindow: 10, windowMs: 10_000 },
+  );
 }

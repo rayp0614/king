@@ -14,6 +14,8 @@ import { registerTiktokShopHandlers } from './tiktokShop';
 import { registerShopeeHandlers } from './shopee';
 import { registerAmazonHandlers } from './amazon';
 import { registerUpdaterHandlers } from './updater';
+import { registerPromptHandlers } from './prompts';
+import { registerLicenseHandlers } from './license';
 import { secureHandle } from './validateSender';
 
 // Hosts the renderer is allowed to open in the user's browser. Keep this in
@@ -65,6 +67,8 @@ export function registerIpcHandlers(): void {
   registerShopeeHandlers();
   registerAmazonHandlers();
   registerUpdaterHandlers();
+  registerPromptHandlers();
+  registerLicenseHandlers();
 
   // Renderer errors (from React 19 root-level callbacks) funnel here so they
   // land in the same electron-log file as main-process errors. Rate-limited

@@ -2,6 +2,7 @@ import log from 'electron-log/main';
 import { secureHandle } from './validateSender';
 import { getTelegramCredentials, setTelegramCredentials } from '../services/telegramCredentials';
 import { getMe, sendMessage, TelegramApiError } from '../services/telegramClient';
+import { TelegramSaveTokenSchema, TelegramSendMessageSchema } from './schemas';
 
 function wrap<A extends unknown[], R>(fn: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
   return async (...args: A) => {
@@ -44,8 +45,8 @@ export function registerTelegramHandlers(): void {
   secureHandle(
     'telegram:saveToken',
     wrap(async (_event, botToken: string) => {
-      const trimmed = botToken?.trim();
-      if (!trimmed) throw new Error('Bot token is required');
+      const parsed = TelegramSaveTokenSchema.parse({ botToken });
+      const trimmed = parsed.botToken.trim();
       // Validate up front via getMe — surfaces invalid tokens immediately.
       const me = await getMe(trimmed);
       if (!me.is_bot) throw new Error('Token does not belong to a bot account.');
@@ -56,12 +57,15 @@ export function registerTelegramHandlers(): void {
       });
       return { id: me.id, username: me.username ?? '' };
     }),
+    { maxPerWindow: 10 },
   );
 
   secureHandle(
     'telegram:sendMessage',
     wrap(async (_event, chatId: string | number, text: string) => {
-      return sendMessage(requireCreds(), chatId, text);
+      const parsed = TelegramSendMessageSchema.parse({ chatId, text });
+      return sendMessage(requireCreds(), parsed.chatId, parsed.text);
     }),
+    { maxPerWindow: 30 },
   );
 }

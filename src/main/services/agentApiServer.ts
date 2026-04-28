@@ -40,12 +40,8 @@ function getStateFilePath(): string {
   return join(app.getPath('userData'), 'agent-api.json');
 }
 
-function loadOrCreateToken(): string {
-  const path = getStateFilePath();
-  const existing = readJson<Partial<AgentApiFile>>(path, {});
-  if (typeof existing.token === 'string' && existing.token.length === 64) {
-    return existing.token;
-  }
+/** Always generate a fresh token on startup for defense in depth. */
+function createFreshToken(): string {
   return randomBytes(32).toString('hex');
 }
 
@@ -166,6 +162,14 @@ interface CreateAdBody {
   imageFilename?: string;
 }
 
+// ---------------------------------------------------------------------------
+// Agent API rate limiter: 30 requests per 10-second window.
+// ---------------------------------------------------------------------------
+const API_RATE_LIMIT = 30;
+const API_RATE_WINDOW_MS = 10_000;
+let apiWindowStart = 0;
+let apiWindowCount = 0;
+
 async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!isLoopback(req)) {
     sendError(res, 403, 'Forbidden: non-loopback request');
@@ -178,7 +182,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
 
   // Health is unauthenticated so curl smoke tests work without juggling tokens.
   if (path === '/v1/health' && method === 'GET') {
-    sendJson(res, 200, { ok: true, service: 'king-agent-api', version: 1 });
+    sendJson(res, 200, { ok: true, service: `${__BRAND_CONFIG__.appName.toLowerCase()}-agent-api`, version: 1 });
     return;
   }
 
@@ -186,6 +190,19 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     sendError(res, 401, 'Unauthorized: missing or invalid bearer token');
     return;
   }
+
+  // Rate limiting — applied after auth so unauthenticated requests don't
+  // consume tokens from legitimate callers.
+  const now = Date.now();
+  if (now - apiWindowStart >= API_RATE_WINDOW_MS) {
+    apiWindowStart = now;
+    apiWindowCount = 0;
+  }
+  if (apiWindowCount >= API_RATE_LIMIT) {
+    sendError(res, 429, 'Rate limit exceeded');
+    return;
+  }
+  apiWindowCount++;
 
   try {
     if (path === '/v1/facebook-ads/status' && method === 'GET') {
@@ -304,7 +321,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
 
 export function startAgentApiServer(): void {
   if (server) return;
-  bearerToken = loadOrCreateToken();
+  bearerToken = createFreshToken();
 
   server = createServer((req, res) => {
     void handleRequest(req, res).catch((err) => {

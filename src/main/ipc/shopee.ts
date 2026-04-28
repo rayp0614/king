@@ -51,6 +51,7 @@ export function registerShopeeHandlers(): void {
       await setShopeeCredentials(fresh);
       return { shopId: fresh.shopId };
     }),
+    { maxPerWindow: 5, windowMs: 30_000 },
   );
 
   secureHandle(

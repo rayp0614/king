@@ -6,75 +6,60 @@ import {
   saveEntityImages,
 } from '../services/entityStore';
 import { secureHandle } from './validateSender';
-
-const VALID_TYPES = ['characters', 'products'];
-
-function validateType(entityType: string): boolean {
-  return VALID_TYPES.includes(entityType);
-}
+import { EntityType, EntityCreateSchema, EntityUpdateSchema, IdString } from './schemas';
 
 export function registerEntityHandlers(): void {
   secureHandle('entities:list', async (_event, entityType: string) => {
-    if (!validateType(entityType)) return [];
-    return listEntities(entityType);
+    const parsed = EntityType.safeParse(entityType);
+    if (!parsed.success) return [];
+    return listEntities(parsed.data);
   });
 
   secureHandle(
     'entities:create',
-    async (
-      _event,
-      entityType: string,
-      data: {
-        name: string;
-        files: { name: string; buffer: Uint8Array }[];
-        productType?: string;
-      },
-    ) => {
-      if (!validateType(entityType)) throw new Error('Invalid entity type');
+    async (_event, entityType: string, data: unknown) => {
+      const type = EntityType.parse(entityType);
+      const parsed = EntityCreateSchema.parse(data);
 
-      const buffers = data.files.map((f) => ({
+      const buffers = parsed.files.map((f) => ({
         name: f.name,
         buffer: Buffer.from(f.buffer),
       }));
-      const imageUrls = saveEntityImages(entityType, buffers);
-      return await addEntity(entityType, data.name, imageUrls, data.productType);
+      const imageUrls = saveEntityImages(type, buffers);
+      return await addEntity(type, parsed.name, imageUrls, parsed.productType);
     },
+    { maxPerWindow: 30 },
   );
 
   secureHandle(
     'entities:update',
-    async (
-      _event,
-      entityType: string,
-      id: string,
-      data: {
-        name: string;
-        existingImages: string[];
-        newFiles: { name: string; buffer: Uint8Array }[];
-        productType?: string;
-      },
-    ) => {
-      if (!validateType(entityType)) throw new Error('Invalid entity type');
+    async (_event, entityType: string, id: string, data: unknown) => {
+      const type = EntityType.parse(entityType);
+      IdString.parse(id);
+      const parsed = EntityUpdateSchema.parse(data);
 
       let newUrls: string[] = [];
-      if (data.newFiles.length > 0) {
-        const buffers = data.newFiles.map((f) => ({
+      if (parsed.newFiles.length > 0) {
+        const buffers = parsed.newFiles.map((f) => ({
           name: f.name,
           buffer: Buffer.from(f.buffer),
         }));
-        newUrls = saveEntityImages(entityType, buffers);
+        newUrls = saveEntityImages(type, buffers);
       }
 
-      const allImages = [...data.existingImages, ...newUrls];
-      const updated = await updateEntity(entityType, id, data.name, allImages, data.productType);
+      const allImages = [...parsed.existingImages, ...newUrls];
+      const updated = await updateEntity(type, id, parsed.name, allImages, parsed.productType);
       if (!updated) throw new Error('Entity not found');
       return updated;
     },
+    { maxPerWindow: 30 },
   );
 
   secureHandle('entities:delete', async (_event, entityType: string, id: string) => {
-    if (!validateType(entityType)) return { success: false };
-    const success = await deleteEntity(entityType, id);
+    const parsed = EntityType.safeParse(entityType);
+    if (!parsed.success) return { success: false };
+    IdString.parse(id);
+    const success = await deleteEntity(parsed.data, id);
     return { success };
   });
 }

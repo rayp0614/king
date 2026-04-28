@@ -145,6 +145,23 @@ const api = {
       image: { filename: string; bytes: ArrayBuffer };
     }) => ipcRenderer.invoke('facebookAds:createAd', request),
   },
+  customPrompts: {
+    list: () => ipcRenderer.invoke('prompts:listCustom'),
+    add: (data: {
+      id: string;
+      title: string;
+      description: string;
+      prompt: string;
+      category: string;
+      image?: string;
+    }) => ipcRenderer.invoke('prompts:addCustom', data),
+    delete: (id: string) => ipcRenderer.invoke('prompts:deleteCustom', id),
+  },
+  license: {
+    status: () => ipcRenderer.invoke('license:status'),
+    activate: (licenseKey: string) => ipcRenderer.invoke('license:activate', licenseKey),
+    deactivate: () => ipcRenderer.invoke('license:deactivate'),
+  },
   entities: {
     list: (entityType: string) => ipcRenderer.invoke('entities:list', entityType),
     create: (

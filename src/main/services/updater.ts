@@ -68,6 +68,18 @@ export function initUpdater(): void {
   autoUpdater.autoInstallOnAppQuit = false;
   autoUpdater.allowDowngrade = false;
 
+  // Allow brand.config.ts to override the update channel. When provider is
+  // 'generic', point at a self-hosted release URL. When 'github', point at
+  // the fork's repo. Falls back to package.json's build.publish if unchanged.
+  if (__BRAND_CONFIG__.update.provider === 'generic') {
+    autoUpdater.setFeedURL({ provider: 'generic', url: __BRAND_CONFIG__.update.url });
+  } else if (__BRAND_CONFIG__.update.url !== 'KenKaiii/king') {
+    const [owner, repo] = __BRAND_CONFIG__.update.url.split('/');
+    if (owner && repo) {
+      autoUpdater.setFeedURL({ provider: 'github', owner, repo, releaseType: 'draft' });
+    }
+  }
+
   autoUpdater.on('checking-for-update', () => {
     broadcast({ stage: 'checking', currentVersion: app.getVersion() });
   });

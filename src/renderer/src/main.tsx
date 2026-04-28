@@ -4,6 +4,9 @@ import { Toaster } from 'sonner';
 import App from './App';
 import './globals.css';
 
+// Set document title from brand config (build-time injected).
+document.title = __BRAND_CONFIG__.appName;
+
 // Route renderer errors through electron-log in main so they land in the same
 // log file as IPC / updater / uncaughtException errors. Swallow IPC failures
 // — we don't want a broken log channel to mask the underlying React error.

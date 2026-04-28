@@ -55,6 +55,7 @@ export function registerAmazonHandlers(): void {
       await setAmazonCredentials(fresh);
       return { sellingPartnerId: fresh.sellingPartnerId ?? '' };
     }),
+    { maxPerWindow: 5, windowMs: 30_000 },
   );
 
   secureHandle(

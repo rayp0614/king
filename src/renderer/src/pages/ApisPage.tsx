@@ -534,7 +534,7 @@ export default function ApisPage() {
             API <span className="text-[var(--base-color-brand--cinamon)]">Keys</span>
           </h2>
           <p className="text-sm text-[var(--base-color-brand--umber)]">
-            Hook up the apps you use so King can pull your data and post on your behalf.
+            Hook up the apps you use so {__BRAND_CONFIG__.appName} can pull your data and post on your behalf.
           </p>
         </section>
 

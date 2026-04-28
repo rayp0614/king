@@ -1,8 +1,9 @@
 import { writeFileSync, existsSync, unlinkSync } from 'fs';
-import { join, extname } from 'path';
+import { join } from 'path';
 import { randomUUID } from 'crypto';
 import { getEntityJsonPath, getEntityImagesDir } from './paths';
 import { readJson, writeJsonAtomic, withJsonLock } from './atomicJson';
+import { sanitizeExtension } from './fileManager';
 
 export interface StoredEntity {
   id: string;
@@ -41,8 +42,8 @@ export function saveEntityImages(
   const urls: string[] = [];
 
   for (const file of files) {
-    const ext = extname(file.name) || '.png';
-    const filename = `${randomUUID()}${ext}`;
+    const ext = sanitizeExtension(file.name.split('.').pop() || 'png');
+    const filename = `${randomUUID()}.${ext}`;
     const filePath = join(dir, filename);
     writeFileSync(filePath, file.buffer);
     urls.push(`local-file:///entities/${entityType}/${filename}`);

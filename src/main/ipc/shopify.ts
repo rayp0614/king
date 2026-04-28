@@ -6,6 +6,7 @@ import {
   normaliseShopDomain,
 } from '../services/shopifyCredentials';
 import { getShop, listProducts, listOrders, ShopifyApiError } from '../services/shopifyClient';
+import { ShopifySaveSchema, OptionalLimit } from './schemas';
 
 function wrap<A extends unknown[], R>(fn: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
   return async (...args: A) => {
@@ -48,9 +49,10 @@ export function registerShopifyHandlers(): void {
 
   secureHandle(
     'shopify:saveCredentials',
-    wrap(async (_event, input: { shopDomain: string; accessToken: string }) => {
-      const shopDomain = normaliseShopDomain(input.shopDomain ?? '');
-      const accessToken = input.accessToken?.trim();
+    wrap(async (_event, input: unknown) => {
+      const parsed = ShopifySaveSchema.parse(input);
+      const shopDomain = normaliseShopDomain(parsed.shopDomain);
+      const accessToken = parsed.accessToken.trim();
       if (!shopDomain) throw new Error('Shop domain is required (e.g. mystore.myshopify.com)');
       if (!accessToken) throw new Error('Admin API access token is required');
       if (!shopDomain.endsWith('.myshopify.com')) {
@@ -69,15 +71,22 @@ export function registerShopifyHandlers(): void {
       });
       return { shopName: shop.name, currency: shop.currency };
     }),
+    { maxPerWindow: 10 },
   );
 
   secureHandle(
     'shopify:listProducts',
-    wrap(async (_event, limit?: number) => listProducts(requireCreds(), limit)),
+    wrap(async (_event, limit?: number) => {
+      const safeLimit = OptionalLimit.parse(limit);
+      return listProducts(requireCreds(), safeLimit);
+    }),
   );
 
   secureHandle(
     'shopify:listOrders',
-    wrap(async (_event, limit?: number) => listOrders(requireCreds(), limit)),
+    wrap(async (_event, limit?: number) => {
+      const safeLimit = OptionalLimit.parse(limit);
+      return listOrders(requireCreds(), safeLimit);
+    }),
   );
 }

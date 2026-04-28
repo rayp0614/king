@@ -4,8 +4,9 @@ import { ChevronDownIcon, SettingsIcon } from '@/components/icons';
 import SettingsModal from '@/components/ui/SettingsModal';
 import { DemoToggle } from '@/components/ui/DemoToggle';
 
-// Baked in at build time from package.json via electron.vite.config.ts.
+// Baked in at build time via electron.vite.config.ts.
 const APP_VERSION = __APP_VERSION__;
+const APP_NAME = __BRAND_CONFIG__.appName;
 
 interface HeaderProps {
   currentPage: PageType;
@@ -66,14 +67,14 @@ export default function Header({ currentPage, onNavigate }: HeaderProps) {
             className="text-2xl leading-none font-black tracking-tight text-[var(--base-color-brand--bean)]"
             style={{ fontFamily: 'var(--text-color--font-family--heading)' }}
           >
-            King
+            {APP_NAME}
           </h1>
           {/* Version badge next to the wordmark. Version is baked in at build
               time so it renders immediately, with no IPC dependency. */}
           <span
             className="inline-flex items-center rounded-full border border-[var(--base-color-brand--umber)]/40 bg-[var(--base-color-brand--champagne)] px-2 py-0.5 text-[10px] font-bold tracking-wider text-[var(--base-color-brand--bean)]"
             style={{ fontFamily: 'var(--text-color--font-family--heading)' }}
-            title={`King v${APP_VERSION}`}
+            title={`${APP_NAME} v${APP_VERSION}`}
           >
             v{APP_VERSION}
           </span>

@@ -15,6 +15,7 @@ import {
   audienceInsights,
   GoogleAdsApiError,
 } from '../services/googleAdsClient';
+import { GAdsCampaignIdSchema, GAdsBudgetSchema, OptionalIdString } from './schemas';
 
 function wrap<A extends unknown[], R>(fn: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
   return async (...args: A) => {
@@ -64,7 +65,6 @@ export function registerGoogleAdsHandlers(): void {
     'googleAds:beginOAuth',
     wrap(async () => {
       const fresh = await beginGoogleAdsOAuth();
-      // Hydrate the customer list from the freshly authorised account.
       const customers = await listAccessibleCustomers(fresh);
       const next = {
         ...fresh,
@@ -74,6 +74,7 @@ export function registerGoogleAdsHandlers(): void {
       await setGoogleAdsCredentials(next);
       return { customerIds: customers };
     }),
+    { maxPerWindow: 5, windowMs: 30_000 },
   );
 
   secureHandle(
@@ -87,6 +88,7 @@ export function registerGoogleAdsHandlers(): void {
   secureHandle(
     'googleAds:listCampaigns',
     wrap(async (_event, customerId?: string) => {
+      OptionalIdString.parse(customerId);
       const creds = requireCreds();
       return searchCampaigns(creds, resolveCustomerId(customerId));
     }),
@@ -95,30 +97,42 @@ export function registerGoogleAdsHandlers(): void {
   secureHandle(
     'googleAds:pauseCampaign',
     wrap(async (_event, campaignId: string, customerId?: string) => {
-      await pauseCampaign(requireCreds(), resolveCustomerId(customerId), campaignId);
+      const parsed = GAdsCampaignIdSchema.parse({ campaignId, customerId });
+      await pauseCampaign(requireCreds(), resolveCustomerId(parsed.customerId), parsed.campaignId);
       return { success: true };
     }),
+    { maxPerWindow: 20 },
   );
 
   secureHandle(
     'googleAds:resumeCampaign',
     wrap(async (_event, campaignId: string, customerId?: string) => {
-      await resumeCampaign(requireCreds(), resolveCustomerId(customerId), campaignId);
+      const parsed = GAdsCampaignIdSchema.parse({ campaignId, customerId });
+      await resumeCampaign(requireCreds(), resolveCustomerId(parsed.customerId), parsed.campaignId);
       return { success: true };
     }),
+    { maxPerWindow: 20 },
   );
 
   secureHandle(
     'googleAds:updateBudget',
     wrap(async (_event, budgetId: string, amountMicros: number, customerId?: string) => {
-      await updateBudget(requireCreds(), resolveCustomerId(customerId), budgetId, amountMicros);
+      const parsed = GAdsBudgetSchema.parse({ budgetId, amountMicros, customerId });
+      await updateBudget(
+        requireCreds(),
+        resolveCustomerId(parsed.customerId),
+        parsed.budgetId,
+        parsed.amountMicros,
+      );
       return { success: true };
     }),
+    { maxPerWindow: 20 },
   );
 
   secureHandle(
     'googleAds:listAudienceInsights',
     wrap(async (_event, customerId?: string) => {
+      OptionalIdString.parse(customerId);
       return audienceInsights(requireCreds(), resolveCustomerId(customerId));
     }),
   );
